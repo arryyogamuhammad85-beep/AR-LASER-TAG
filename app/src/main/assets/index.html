@@ -91,7 +91,10 @@ loader.load('./models/modern-assault-rifle.glb',g=>{
  weapon.rotation.set(0,Math.PI,0);
  camera.add(weapon);
  statusEl.textContent='Senjata 3D berhasil dimuat';
-},undefined,e=>{statusEl.textContent='Model gagal dimuat: periksa folder models';console.error(e)});
+},undefined,e=>{
+  statusEl.textContent='ERROR SENJATA: '+e.message;
+  console.error('GLB ERROR:',e);
+});
 
 scene.add(camera);
 
