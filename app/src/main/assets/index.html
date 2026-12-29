@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>AR Laser Tag - Prototipe</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#10151b;color:white;font-family:Arial,sans-serif}
+#camera{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#10151b}
+#three{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#hud{position:fixed;inset:0;pointer-events:none}
+.top{position:absolute;top:env(safe-area-inset-top,12px);left:14px;right:14px;display:flex;justify-content:space-between;align-items:center}
+.pill{background:#07111dcc;border:1px solid #ffffff44;border-radius:14px;padding:9px 13px;font-weight:700}
+#status{position:absolute;top:58px;left:14px;background:#07111dcc;padding:8px 11px;border-radius:10px;font-size:12px}
+#cross{position:absolute;left:50%;top:48%;width:22px;height:22px;transform:translate(-50%,-50%);opacity:.8}
+#cross:before,#cross:after{content:"";position:absolute;background:#6df5ff;box-shadow:0 0 8px #00d9ff}
+#cross:before{width:2px;height:22px;left:10px}#cross:after{height:2px;width:22px;top:10px}
+.controls{position:absolute;bottom:calc(18px + env(safe-area-inset-bottom,0px));left:0;right:0;display:flex;justify-content:space-between;align-items:end;padding:0 18px;pointer-events:auto}
+button{border:1px solid #ffffff70;color:white;background:#142333dd;font-weight:800;border-radius:50%;width:76px;height:76px;font-size:13px;box-shadow:0 5px 20px #0008}
+#fire{width:88px;height:88px;background:#0a91bddd;border:2px solid #9ffaff;font-size:15px}
+#reload{width:66px;height:66px}
+#start{position:fixed;z-index:5;inset:0;background:#080d13ee;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+.panel{max-width:360px}.panel h1{font-size:26px;margin:0 0 10px}.panel p{color:#c4d0da;line-height:1.5;font-size:14px}
+#startBtn{border-radius:14px;width:100%;height:52px;background:#087fa8;margin-top:10px;font-size:15px}
+#hint{font-size:11px;color:#aab8c5;margin-top:12px}
+#multi{position:fixed;z-index:6;inset:0;background:#07111dee;display:none;align-items:center;justify-content:center;padding:20px}
+#multi .panel{width:100%;max-width:360px;background:#142333;border:1px solid #ffffff33;border-radius:18px;padding:20px}
+#multi input{width:100%;height:44px;margin:6px 0 10px;padding:0 12px;border-radius:9px;border:1px solid #ffffff55;background:#07111b;color:white;font-size:16px}
+#multi button{border-radius:12px;width:100%;height:46px;margin-top:7px}
+#multiStatus{font-size:12px;color:#9defff;min-height:34px;margin-top:10px;line-height:1.4}
+#players{position:absolute;top:100px;right:14px;background:#07111dcc;padding:8px 11px;border-radius:10px;font-size:12px}
+</style>
+</head>
+<body>
+<video id="camera" autoplay playsinline muted></video>
+<canvas id="three"></canvas>
+<div id="hud">
+ <div class="top"><div class="pill">AR LASER TAG</div><div class="pill">AMMO <span id="ammo">30</span>/30</div></div>
+ <div id="status">Kamera belum diaktifkan</div><div id="cross"></div>
+ <div class="controls"><button id="reload">RELOAD</button><button id="fire">FIRE</button></div>
+</div>
+<div id="start"><div class="panel"><h1>AR LASER TAG</h1><p>Prototipe kamera + senjata 3D. Arahkan kamera ke area aman dan tekan MULAI untuk meminta izin kamera.</p><button id="startBtn">MULAI GAME</button><button id="multiOpen" style="border-radius:14px;width:100%;height:48px;margin-top:8px">MULTIPLAYER WI-FI</button><div id="hint">Kamera membutuhkan izin dan halaman HTTPS atau localhost. Model senjata dimuat dari folder models.</div></div></div>
+<div id="multi"><div class="panel"><h2> MULTIPLAYER WI-FI</h2>
+<label>Alamat IP HP HOST (contoh 192.168.1.5)</label>
+<input id="serverAddress" value="192.168.1.2:8081" autocomplete="off">
+<label>Kode room</label><input id="roomCode" value="LASER1" maxlength="12" autocomplete="off">
+<button id="hostBtn">BUAT / MASUK SEBAGAI HOST</button>
+<button id="joinBtn">GABUNG ROOM</button>
+<button id="multiBack">KEMBALI</button>
+<div id="multiStatus">Host dan teman harus memakai Wi-Fi yang sama. Jalankan server LAN di HP host terlebih dahulu.</div>
+</div></div>
+<div id="players">PLAYER: SOLO • HP: 100</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js';
+
+const video=document.querySelector('#camera'), canvas=document.querySelector('#three');
+const statusEl=document.querySelector('#status'), ammoEl=document.querySelector('#ammo');
+let ammo=30, weapon=null, recoil=0, flashUntil=0, stream=null;
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.01,100);
+camera.position.set(0,0,0);
+const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.7));
+renderer.setSize(innerWidth,innerHeight);
+renderer.outputColorSpace=THREE.SRGBColorSpace;
+scene.add(new THREE.HemisphereLight(0xffffff,0x263344,2.1));
+const key=new THREE.DirectionalLight(0xffffff,2.2);key.position.set(-2,4,5);scene.add(key);
+
+const loader=new GLTFLoader();
+loader.load('./models/modern-assault-rifle.glb',g=>{
+ weapon=g.scene;
+ const box=new THREE.Box3().setFromObject(weapon);
+ const size=box.getSize(new THREE.Vector3());
+ const max=Math.max(size.x,size.y,size.z)||1;
+ weapon.scale.setScalar(1.35/max);
+ const b2=new THREE.Box3().setFromObject(weapon), center=b2.getCenter(new THREE.Vector3());
+ weapon.position.sub(center);
+ // Senjata berada di kanan bawah, dekat kamera.
+ weapon.position.set(.55,-.48,-1.35);
+ weapon.rotation.set(0,Math.PI,0);
+ camera.add(weapon);
+ statusEl.textContent='Senjata 3D berhasil dimuat';
+},undefined,e=>{statusEl.textContent='Model gagal dimuat: periksa folder models';console.error(e)});
+
+scene.add(camera);
+
+// MULTIPLAYER LAN: server WebSocket berjalan di HP HOST (Termux).
+let socket = null, room = '', playerId = '';
+let opponentHP = 100, myHP = 100, multiplayer = false;
+const playersEl = document.querySelector('#players');
+const multiStatus = document.querySelector('#multiStatus');
+function setMultiStatus(t){ multiStatus.textContent=t; statusEl.textContent=t; }
+function connectRoom(){
+  const addr=document.querySelector('#serverAddress').value.trim().replace(/^ws:\/\//,'').replace(/\/$/,'');
+  room=document.querySelector('#roomCode').value.trim().toUpperCase();
+  if(!addr || !room){setMultiStatus('Isi alamat IP host dan kode room.');return;}
+  try{
+    socket=new WebSocket('ws://'+addr);
+    socket.onopen=()=>{
+      socket.send(JSON.stringify({type:'join',room}));
+      multiplayer=true;
+      setMultiStatus('Terhubung ke server. Menunggu pemain lain…');
+    };
+    socket.onmessage=(ev)=>{
+      let m; try{m=JSON.parse(ev.data)}catch(e){return}
+      if(m.type==='joined'){playerId=m.playerId;setMultiStatus('Masuk room '+room+' • '+m.players+' pemain');}
+      if(m.type==='room'){playersEl.textContent='PLAYER: '+m.players+'/2 • HP: '+myHP;setMultiStatus(m.message||'Room aktif');}
+      if(m.type==='state'){opponentHP=m.opponentHP;myHP=m.myHP;playersEl.textContent='HP KAMU: '+myHP+' • HP LAWAN: '+opponentHP;}
+      if(m.type==='hit'){myHP=m.hp;playersEl.textContent='HP KAMU: '+myHP+' • HP LAWAN: '+opponentHP;statusEl.textContent='KAMU TERKENA TEMBAKAN!';if(myHP<=0)statusEl.textContent='KAMU KALAH!';}
+      if(m.type==='opponentShot'){opponentHP=m.hp;playersEl.textContent='HP KAMU: '+myHP+' • HP LAWAN: '+opponentHP;statusEl.textContent='TEMBAKANMU MENGENAI LAWAN!';if(opponentHP<=0)statusEl.textContent='KAMU MENANG!';}
+      if(m.type==='error')setMultiStatus(m.message);
+    };
+    socket.onerror=()=>setMultiStatus('Gagal terhubung. Periksa IP, server, dan Wi-Fi.');
+    socket.onclose=()=>{multiplayer=false;setMultiStatus('Koneksi terputus.');};
+  }catch(e){setMultiStatus('Alamat server tidak valid.');}
+}
+document.querySelector('#multiOpen').onclick=()=>document.querySelector('#multi').style.display='flex';
+document.querySelector('#multiBack').onclick=()=>document.querySelector('#multi').style.display='none';
+document.querySelector('#hostBtn').onclick=connectRoom;
+document.querySelector('#joinBtn').onclick=connectRoom;
+
+// GYROSCOPE AIMING
+let gyroReady = false;
+let gyroBase = null;
+
+const deviceQ = new THREE.Quaternion();
+const baseQ = new THREE.Quaternion();
+const euler = new THREE.Euler();
+const screenQ = new THREE.Quaternion();
+const axisZ = new THREE.Vector3(0, 0, 1);
+
+window.addEventListener('deviceorientation', (event) => {
+  if (
+    event.alpha === null ||
+    event.beta === null ||
+    event.gamma === null
+  ) return;
+
+  euler.set(
+    THREE.MathUtils.degToRad(event.beta),
+    THREE.MathUtils.degToRad(event.alpha),
+    -THREE.MathUtils.degToRad(event.gamma),
+    'YXZ'
+  );
+
+  deviceQ.setFromEuler(euler);
+
+  const angle = window.screen.orientation
+    ? window.screen.orientation.angle
+    : 0;
+
+  screenQ.setFromAxisAngle(
+    axisZ,
+    -THREE.MathUtils.degToRad(angle)
+  );
+
+  deviceQ.multiply(screenQ);
+
+  if (!gyroReady) {
+    baseQ.copy(deviceQ).invert();
+    gyroReady = true;
+  }
+
+  camera.quaternion.copy(baseQ).multiply(deviceQ);
+});
+
+// SISTEM TARGET VIRTUAL
+let score = 0;
+let targetActive = true;
+
+const target = new THREE.Group();
+
+const targetRing = new THREE.Mesh(
+  new THREE.TorusGeometry(0.42, 0.055, 12, 48),
+  new THREE.MeshBasicMaterial({color: 0xff3333})
+);
+
+const targetCore = new THREE.Mesh(
+  new THREE.SphereGeometry(0.20, 24, 24),
+  new THREE.MeshBasicMaterial({color: 0xff5555})
+);
+
+target.add(targetRing);
+target.add(targetCore);
+target.position.set(0, 0, -4);
+scene.add(target);
+
+const raycaster = new THREE.Raycaster();
+const centerPoint = new THREE.Vector2(0, 0);
+
+const crosshair = document.querySelector('#cross');
+
+function shootTarget() {
+  if (!targetActive) return;
+  if(multiplayer && socket && socket.readyState===WebSocket.OPEN){ socket.send(JSON.stringify({type:'shoot',room,playerId})); }
+
+  raycaster.setFromCamera(centerPoint, camera);
+
+  const hits = raycaster.intersectObject(target, true);
+
+  if (hits.length > 0) {
+    score++;
+    targetActive = false;
+    target.visible = false;
+
+    statusEl.textContent = "TARGET HIT! SKOR: " + score;
+
+    setTimeout(() => {
+      target.position.set(
+  (Math.random() - 0.5) * 2,
+  (Math.random() - 0.5) * 1.2,
+  -4
+);
+
+      target.visible = true;
+      targetActive = true;
+    }, 1200);
+  } else {
+    statusEl.textContent = "TEMBAKAN MELENCENG";
+  }
+}
+
+async function startCamera(){
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720}}});
+  video.srcObject=stream; await video.play();
+  document.querySelector('#start').style.display='none';
+  statusEl.textContent='Kamera aktif • prototipe tanpa pelacakan ARCore';
+ }catch(e){
+  statusEl.textContent='Kamera gagal: '+e.name;
+  alert('Kamera tidak bisa dibuka. Izinkan akses kamera dan jalankan halaman melalui HTTPS atau localhost.');
+ }
+}
+document.querySelector('#startBtn').addEventListener('click',startCamera);
+document.querySelector('#fire').addEventListener('click',()=>{
+ if(!weapon)return;
+ if(ammo<=0){statusEl.textContent='Amunisi habis • tekan RELOAD';return;}
+ ammo--;
+ammoEl.textContent = ammo;
+recoil = .12;
+flashUntil = performance.now() + 90;
+shootTarget();
+});
+document.querySelector('#reload').addEventListener('click',()=>{
+ ammo=30;ammoEl.textContent=ammo;statusEl.textContent='Reload selesai • 30 amunisi';
+});
+function animate(){
+ requestAnimationFrame(animate);
+ if(weapon){recoil*=.78;weapon.position.z=-1.35+recoil;weapon.rotation.x=recoil*.7;}
+ renderer.render(scene,camera);
+}
+animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+// MULTIPLAYER LAN
+const mpSocket = new WebSocket('ws://192.168.1.2:8081');
+
+mpSocket.onopen = () => {
+  const roomCode = prompt('Masukkan kode room:');
+  if (roomCode) {
+    mpSocket.send(JSON.stringify({
+      type: 'join',
+      room: roomCode
+    }));
+  }
+};
+
+mpSocket.onmessage = (event) => {
+  const data = JSON.parse(event.data);
+
+  if (data.type === 'joined') {
+    statusEl.textContent = 'Berhasil masuk multiplayer!';
+  }
+
+  if (data.type === 'error') {
+    statusEl.textContent = data.message;
+  }
+
+  if (data.type === 'hit') {
+    statusEl.textContent = 'KAMU TERKENA TEMBAKAN!';
+  }
+
+  if (data.type === 'opponentShot') {
+    statusEl.textContent = 'Lawan menembak!';
+  }
+};
+
+mpSocket.onerror = () => {
+  statusEl.textContent = 'Gagal terhubung ke server.';
+};
+</script>
+</body>
+</html>
